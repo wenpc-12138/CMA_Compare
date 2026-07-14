@@ -1,0 +1,48 @@
+# Python
+__pycache__/
+*.py[cod]
+*.so
+*.egg-info/
+dist/
+build/
+*.egg
+
+# Virtual Environment
+venv/
+.venv/
+
+# Database
+*.db
+*.sqlite
+*.sqlite3
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Temp
+*.log
+*.tmp
+$null
+
+# Backup
+backup_*/
+*.zip
+*.7z
+
+# Binary/Media
+*.ico
+*.jpg
+*.jpeg
+*.png
+*.exe
+*.dll
+*.pyd
+
+# Cython generated
+*.c
+*.pyd

@@ -1,0 +1,245 @@
+# -*- coding: utf-8 -*-
+# 防伪标记: W W J
+"""通用工具函数、预编译正则、标准前缀集、延迟加载"""
+
+import os, re, datetime, traceback, sys
+from io import BytesIO
+
+# ---- 重型依赖延迟加载 ----
+_pd = None
+def _get_pd():
+    global _pd
+    if _pd is None:
+        import pandas as _pandas
+        _pd = _pandas
+    return _pd
+
+_fuzz = None
+_process = None
+def _get_fuzz():
+    global _fuzz, _process
+    if _fuzz is None:
+        from rapidfuzz import fuzz as _f, process as _p
+        _fuzz = _f
+        _process = _p
+    return _fuzz, _process
+
+_openpyxl = None
+def _get_openpyxl():
+    global _openpyxl
+    if _openpyxl is None:
+        import openpyxl
+        _openpyxl = openpyxl
+    return _openpyxl
+
+
+# ============================================================
+# 工具函数
+# ============================================================
+
+def safe_str(val, default=''):
+    """安全转换为字符串，处理 NaN/None/bytes"""
+    pd = _get_pd()
+    if pd.isna(val) or val is None:
+        return default
+    if isinstance(val, bytes):
+        try:
+            s = val.decode('utf-8').strip()
+        except Exception:
+            try:
+                s = val.decode('gb18030').strip()
+            except Exception:
+                s = val.decode('latin-1').strip()
+    else:
+        s = str(val).strip()
+    s = s.rstrip('.')
+    return '' if s.lower() == 'nan' else s
+
+
+def _get_error_log_path():
+    """获取错误日志文件路径"""
+    import tempfile
+    log_dir = os.path.join(tempfile.gettempdir(), 'CMA_Compare_Logs')
+    os.makedirs(log_dir, exist_ok=True)
+    return os.path.join(log_dir, 'error.log')
+
+
+def _log_error(context, exc=None):
+    """记录错误到日志文件"""
+    try:
+        log_path = _get_error_log_path()
+        ts = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
+        with open(log_path, 'a', encoding='utf-8') as f:
+            f.write(f"\n{'='*60}\n")
+            f.write(f"[{ts}] {context}\n")
+            if exc:
+                f.write(traceback.format_exc())
+            f.write(f"{'='*60}\n")
+    except Exception:
+        pass
+
+
+def _read_csv_safe(filepath_or_buffer, header='infer'):
+    """安全读取 CSV，自动检测编码"""
+    pd = _get_pd()
+    is_stream = hasattr(filepath_or_buffer, 'read') and not isinstance(filepath_or_buffer, str)
+    if is_stream:
+        raw_bytes = filepath_or_buffer.read()
+    else:
+        with open(filepath_or_buffer, 'rb') as f:
+            raw_bytes = f.read()
+    buf = BytesIO(raw_bytes)
+    for enc in ['utf-8-sig', 'utf-8', 'gb18030', 'latin-1']:
+        try:
+            buf.seek(0)
+            return pd.read_csv(buf, encoding=enc, header=header)
+        except (UnicodeDecodeError, UnicodeError):
+            continue
+        except Exception as e:
+            _log_error(f"[_read_csv_safe] 编码={enc} 时异常", e)
+            continue
+    buf.seek(0)
+    try:
+        return pd.read_csv(buf, encoding='utf-8', encoding_errors='replace', header=header)
+    except Exception as e:
+        _log_error(f"[_read_csv_safe] 全部编码尝试失败", e)
+        buf.seek(0)
+        return pd.read_csv(buf, encoding='latin-1', header=header)
+
+
+def normalize_text(text):
+    """标准化文本：去除书名号/空格、转换中文标点为英文标点"""
+    pd = _get_pd()
+    if pd.isna(text) or text is None:
+        return ""
+    text = str(text).strip()
+    if text.lower() == 'nan':
+        return ""
+    text = text.replace('\u300a', '').replace('\u300b', '').replace('\u3008', '').replace('\u3009', '')
+    punct_map = {
+        '\uff0c': ',', '\u3002': '.', '\uff1b': ';', '\uff1a': ':', '\uff1f': '?', '\uff01': '!',
+        '\u201c': '"', '\u201d': '"', '\u2018': "'", '\u2019': "'",
+        '\uff08': '(', '\uff09': ')', '\u3010': '[', '\u3011': ']',
+        '\uff5e': '~', '\u2014': '-', '\u2026': '...', '\u3001': ',',
+        '\u3000': ' ', '\uff0f': '/', '\uff0d': '-', '\uff1a': ':',
+        '\uff08': '(', '\uff09': ')', '\uff3c': '\\', '\uff64': ',', '\uff0c': ',',
+    }
+    for cn, en in punct_map.items():
+        text = text.replace(cn, en)
+    text = re.sub(r'\s+', '', text)
+    return text
+
+
+# ============================================================
+# 预编译正则（模块级，避免重复编译）
+# ============================================================
+
+_SMARTPARSE_APPENDIX_RE = re.compile(r'\s*\u9644\u5f55\S*(?:\s+\S+){0,3}$', re.IGNORECASE)
+_SMARTPARSE_XG_RE = re.compile(r'\s*/\s*XG\d+[\-\u2014]\d+')
+_SMARTPARSE_CODE_RE = re.compile(
+    r'('
+    r'(?:(?:[A-Z]{2,}\s*/\s*)?'
+    r'(?:[A-Z]{2,}(?:\s*\d+)?\s*/\s*(?:[A-Z]{1,3}\s*)?\d+)'
+    r'|'
+    r'[A-Z]{2,}(?:[\s\-\u2014:]+[A-Z]{2,})?[\s\-\u2014:]*\d+)'
+    r'(?:[\.\-\u2014:](?:\d+|[A-Z]\d+))*'
+    r'(?:v\d+)?'
+    r'(?:Ed\.\d+\.\d+)?'
+    r'(?:\s*/\s*XG\d+[\-\u2014]\d+)?'
+    r'(?:\s*[+/]\s*(?:AMD|Amd|Cor|A)[.\s]*\d+[a-zA-Z]?(?:[\-\u2014:]\d+)*(?:\s*CSV)?)?'
+    r'(?:\s*\u7b2c\d+\u53f7\u4fee\u6539\u5355)?'
+    r'(?:\s*\u9644\u5f55\S*(?:\s+\S+){0,3})?'
+    r')',
+    re.IGNORECASE
+)
+_STRIP_AMD_COR_RE = re.compile(
+    r'\s*[+/]\s*(?:AMD|Amd|Cor|A)[.\s]*\d+[a-zA-Z]?'
+    r'(?:[\-\u2014:]\d+)*'
+    r'(?:\s*CSV)?',
+    re.IGNORECASE
+)
+_STRIP_ED_VER_RE = re.compile(r'Ed\.\d+(?:\.\d+)?', re.IGNORECASE)
+_BARE_AMD_COR_RE = re.compile(
+    r'\b(?:AMD|Amd|Cor|A)[.\s]*\d+[a-zA-Z]?'
+    r'(?:[\-\u2014:]\d+)*'
+    r'(?:\s*CSV)?',
+    re.IGNORECASE
+)
+_CHINESE_STD_RE = re.compile(
+    r'(\b(?:\u4e2d\u534e\u4eba\u6c11\u5171\u548c\u56fd)?[\u4e00-\u9fff]{2,4}(?:\u90e8|\u5c40|\u59d4|\u529e|\u9662|\u4f1a|\u7f72|\u5385|\u5904|\u4e2d\u5fc3|\u603b\u7ad9|\u516c\u544a|\u53d1|\u51fd|\u5b57|\u901a\u77e5|\u901a\u544a|\u4ee4|\u51b3\u5b9a|\u529e\u6cd5|\u6761\u4f8b|\u89c4\u5b9a|\u7ec6\u5219|\u6807\u51c6))'
+    r'(?:'
+    r'(?:\u516c\u544a|\u901a\u77e5|\u901a\u544a)?\u7b2c(\d+)\u53f7[-\u2014](\d+)[-\u2014](\d{4})'
+    r'|'
+    r'(?:\u516c\u544a|\u901a\u77e5|\u901a\u544a)?(?:(\d{4})\u5e74)?\u7b2c(\d+)\u53f7'
+    r'|'
+    r'\[(\d{4})\](\d+)\u53f7'
+    r'|'
+    r'\u53d1\[(\d{4})\](\d+)\u53f7'
+    r'|'
+    r'(\d+)\u53f7(?:\u516c\u544a|\u901a\u77e5|\u901a\u544a|\u6807\u51c6)[-\u2014](\d+(?:\.\d+)?)[-\u2014](\d{4})'
+    r')',
+)
+_STRIP_PUNCT_RE = re.compile(r'[^\u4e00-\u9fff\w]', flags=re.ASCII)
+_STRIP_NB_TAIL_RE = re.compile(r'\s+NB\s*/\s*T?\s*$')
+
+_GENE_STRAIN_PATTERN_RE = re.compile(
+    r'[A-Z]{2,4}\d{2,6}[A-Z](?:[-\u2014]\d{2,6}[A-Z]?)?',
+    re.IGNORECASE
+)
+
+# ============================================================
+# 标准前缀集与族系
+# ============================================================
+
+_STANDARD_CODE_PREFIXES = frozenset([
+    'GB', 'HJ', 'DB', 'NY', 'SN', 'CJ', 'DZ', 'LY', 'YY',
+    'WS', 'RB', 'JB', 'JC', 'JG', 'JT', 'SL', 'SY', 'SH',
+    'HG', 'QB', 'CB', 'NB', 'DL', 'YD', 'SC', 'GA', 'SB',
+    'SJ', 'EJ', 'CH', 'MH', 'QJ', 'TB', 'WB', 'WH', 'YB',
+    'ZB', 'JJ', 'KA', 'BB', 'CB', 'DA', 'DB', 'FZ', 'GH',
+    'GY', 'HB', 'HY', 'JR', 'JY', 'LB', 'LD', 'LS', 'LY',
+    'MH', 'MT', 'NB', 'QB', 'QC', 'QJ', 'QX', 'SB', 'SC',
+    'SD', 'SG', 'SJ', 'SL', 'SN', 'SY', 'SZ', 'TB', 'TD',
+    'TY', 'WB', 'WH', 'WJ', 'WM', 'WS', 'XB', 'YC', 'YD',
+    'YS', 'YY', 'ZB', 'ZC', 'ZY',
+    'DG', 'CLM', 'CJJ', 'DD',
+    'BJH', 'BJS',
+    'ISO', 'IEC', 'EN', 'ASTM', 'ANSI', 'IEEE', 'BS', 'DIN',
+    'NF', 'JIS', 'AS', 'CSA', 'UNE', 'UNI', 'SS', 'NEN', 'NS',
+    'SFS', 'DS', 'AATCC', 'AOAC', 'API', 'ASME', 'AWS', 'CAC',
+    'CEN', 'FDA', 'IPC', 'ISA', 'ITU', 'NIST', 'OIML', 'SAE',
+    'UL', 'USP', 'EPA', 'FCC', 'ICH',
+    'IECTS', 'IECTR', 'IECPAS', 'IECEX',
+    'ISOTS', 'ISOTR', 'ISOPAS',
+])
+
+_GENE_STRAIN_PREFIXES = frozenset([
+    'MON', 'Bt', 'HKB', 'SYN', 'DAS', 'MIR', 'DP', 'TC',
+    'NK', 'GA', 'MS', 'ACS', 'BXN', 'COT', 'LL', 'RF', 'MSB', 'GH',
+])
+
+_INTL_FAMILY_PREFIXES = frozenset({
+    'ISO', 'IEC', 'EN', 'ASTM', 'ANSI', 'IEEE', 'BS', 'DIN', 'NF', 'JIS',
+    'AS', 'CSA', 'UNE', 'UNI', 'SS', 'NEN', 'NS', 'SFS', 'DS',
+    'AATCC', 'AOAC', 'API', 'ASME', 'AWS', 'CAC', 'CEN', 'FDA', 'IPC',
+    'ISA', 'ITU', 'NIST', 'OIML', 'SAE', 'UL', 'USP', 'EPA', 'FCC', 'ICH',
+    'IECTS', 'IECTR', 'IECPAS', 'IECEX', 'ISOTS', 'ISOTR', 'ISOPAS',
+})
+
+_CN_FAMILY_PREFIXES = frozenset({
+    'GB', 'HJ', 'YY', 'DB', 'NY', 'SN', 'CJ', 'DZ', 'LY', 'WS', 'RB', 'JB',
+    'JC', 'JG', 'JT', 'SL', 'SY', 'SH', 'HG', 'QB', 'CB', 'NB', 'DL', 'YD',
+    'SC', 'GA', 'SB', 'SJ', 'EJ', 'CH', 'MH', 'QJ', 'TB', 'WB', 'WH', 'YB',
+    'ZB', 'KA', 'BB', 'FZ', 'GH', 'GY', 'HB', 'HY', 'JR', 'JY', 'LB', 'LD',
+    'LS', 'MT', 'QC', 'QX', 'SD', 'SG', 'SZ', 'TD', 'TY', 'WJ', 'WM', 'XB',
+    'YC', 'YS', 'ZC', 'ZY', 'JJ', 'DA', 'CX',
+    'DG', 'CJJ',
+    'BJH', 'BJS', 'CLM',
+})
+
+_CROSS_FAMILY_PENALTY = 30
+
+
+def _strip_punct(text):
+    """只保留中文、字母、数字"""
+    return _STRIP_PUNCT_RE.sub('', text)
