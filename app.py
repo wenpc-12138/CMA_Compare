@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 # 防伪标记: W W J
 """
-CMA 一单一库比对工具 V3.0
+CMA 一单一库比对工具 V3.1
 功能：
 1. 从 cma.caqit.org.cn 下载数据到本地数据库
 2. 每次打开时核对数量，有差异时自动下载并比对
@@ -103,7 +103,7 @@ except Exception as e:
 # ---- 启动应用 ----
 if __name__ == '__main__':
     print("\n" + "=" * 60)
-    print("  CMA 一单一库比对工具 V3.0")
+    print("  CMA 一单一库比对工具 V3.1")
     print("  访问地址: http://127.0.0.1:5000")
     print("=" * 60 + "\n")
     app.run(host='127.0.0.1', port=5000, debug=True)

@@ -356,7 +356,7 @@ def save_comparison_results(prev_batch_id, curr_batch_id, results):
     filepath = DIFF_DIR / filename
 
     _results_copy = results[:]
-    _, _export_pdf = _get_pdf_export()
+    _export_pdf, _ = _get_pdf_export()  # 差异比对报告（export_diff_pdf）
     threading.Thread(target=lambda: _export_pdf(_results_copy, filepath, {'total': len(_results_copy)}),
                      daemon=True).start()
 

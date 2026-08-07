@@ -37,6 +37,46 @@ def _get_openpyxl():
 # 工具函数
 # ============================================================
 
+# ---- CMA 网站 TLS 兼容适配器 ----
+# CMA 服务器只接受 TLS 1.2 + 低安全级别，而新版 OpenSSL 默认 TLS 1.3
+# 导致 SSLV3_ALERT_HANDSHAKE_FAILURE。此处统一创建兼容 Session。
+_cma_adapter = None
+
+def get_cma_session():
+    """创建兼容 CMA 服务器 TLS 配置的 requests.Session
+
+    CMA 服务器 cma.caqit.org.cn 仅支持 TLS 1.2 及较低安全级别的密码套件，
+    Python 3.13 默认 OpenSSL 3.5 用 TLS 1.3 + SECLEVEL=2 握手会被服务器拒绝。
+    此函数返回一个挂载了兼容适配器的 Session，供所有下载/检查逻辑复用。
+    """
+    global _cma_adapter
+    import ssl
+    import requests
+    from requests.adapters import HTTPAdapter
+    from urllib3.util.ssl_ import create_urllib3_context
+
+    if _cma_adapter is None:
+        class _CMACompatAdapter(HTTPAdapter):
+            def init_poolmanager(self, *args, **kwargs):
+                ctx = create_urllib3_context()
+                ctx.check_hostname = False
+                ctx.verify_mode = ssl.CERT_NONE
+                ctx.minimum_version = ssl.TLSVersion.TLSv1_2
+                ctx.maximum_version = ssl.TLSVersion.TLSv1_2
+                ctx.set_ciphers('ALL:@SECLEVEL=1')
+                kwargs['ssl_context'] = ctx
+                return super().init_poolmanager(*args, **kwargs)
+        _cma_adapter = _CMACompatAdapter()
+
+    s = requests.Session()
+    s.mount('https://', _cma_adapter)
+    s.headers.update({
+        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
+        'Accept': '*/*',
+    })
+    return s
+
+
 def safe_str(val, default=''):
     """安全转换为字符串，处理 NaN/None/bytes"""
     pd = _get_pd()

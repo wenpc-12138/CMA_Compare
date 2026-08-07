@@ -14,11 +14,10 @@ scrape_bp = Blueprint('scrape', __name__)
 
 def fetch_website_total():
     """通过 API 获取网站上的总数据量（无需认证）"""
-    import requests as req
+    from utils import get_cma_session
     try:
-        s = req.Session()
+        s = get_cma_session()
         s.headers.update({
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
             'Accept': 'application/json',
             'Referer': 'https://cma.caqit.org.cn/',
         })
@@ -205,11 +204,10 @@ def check_db_freshness():
     每次打开软件都连接网站查询，不使用当日缓存。
     """
     try:
-        import requests as _requests
+        from utils import get_cma_session
         import urllib.parse
 
         REQUEST_HEADERS = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
             'Referer': 'https://cma.caqit.org.cn/cma-admin/',
         }
 
@@ -221,8 +219,8 @@ def check_db_freshness():
             filename = f"能力项目库 {check_date}.xlsx"
             url = "https://cma.caqit.org.cn/cma-admin/profile/" + urllib.parse.quote(filename)
             try:
-                resp = _requests.get(url, timeout=15, allow_redirects=True,
-                                     headers=REQUEST_HEADERS, stream=True)
+                resp = get_cma_session().get(url, timeout=15, allow_redirects=True,
+                                             headers=REQUEST_HEADERS, stream=True)
                 resp.close()
                 if resp.status_code in (200, 206):
                     latest_website_date = check_date
@@ -274,13 +272,12 @@ def check_today_update():
     
     每次打开软件都联网查询，不使用当日缓存。
     """
-    import requests as _requests
+    from utils import get_cma_session
     try:
         today = datetime.date.today().strftime('%Y-%m-%d')
         import urllib.parse
 
         REQUEST_HEADERS = {
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
             'Referer': 'https://cma.caqit.org.cn/cma-admin/',
         }
 
@@ -295,8 +292,8 @@ def check_today_update():
             url = "https://cma.caqit.org.cn/cma-admin/profile/" + urllib.parse.quote(filename)
 
             try:
-                resp = _requests.get(url, timeout=15, allow_redirects=True,
-                                     headers=REQUEST_HEADERS, stream=True)
+                resp = get_cma_session().get(url, timeout=15, allow_redirects=True,
+                                             headers=REQUEST_HEADERS, stream=True)
                 resp.close()
                 code = resp.status_code
                 print(f"[Check] {check_date} http_code: {code}")

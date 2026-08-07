@@ -16,11 +16,10 @@ import_bp = Blueprint('import_data', __name__)
 
 def _fetch_website_total():
     """通过 API 获取网站上的总数据量"""
-    import requests as req
+    from utils import get_cma_session
     try:
-        s = req.Session()
+        s = get_cma_session()
         s.headers.update({
-            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
             'Accept': 'application/json',
             'Referer': 'https://cma.caqit.org.cn/',
         })

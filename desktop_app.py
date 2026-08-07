@@ -53,7 +53,7 @@ else:
 # ⚡ 关键优化：不在模块级别导入 app（Flask 太重），延迟到后台线程中加载
 import webview
 
-TITLE = "CMA 一单一库比对工具V3.0"
+TITLE = "CMA 一单一库比对工具V3.1"
 HOST = "127.0.0.1"
 PORT = 15080
 

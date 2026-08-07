@@ -1,4 +1,4 @@
-# CMA 一单一库比对工具 V3.0
+# CMA 一单一库比对工具 V3.1
 
 CMA (China Metrology Accreditation) 检验检测机构能力项目库管理与比对工具。
 
@@ -32,7 +32,7 @@ CMA (China Metrology Accreditation) 检验检测机构能力项目库管理与�
 ├── compare_history.py      # 批次比对引擎 (3 阶段增量比对)
 ├── matchers.py             # 模糊比对引擎 (单条匹配)
 ├── parsers.py              # 标准编号/名称智能解析
-├── utils.py                # 公共工具函数 + 预编译正则
+├── utils.py                # 公共工具函数 + 预编译正则 + CMA TLS 兼容适配器
 │
 ├── routes_main.py          # 首页 + 数据管理路由
 ├── routes_history.py       # 比对历史路由
@@ -56,7 +56,9 @@ CMA (China Metrology Accreditation) 检验检测机构能力项目库管理与�
 ├── build.spec              # PyInstaller 打包配置
 ├── app.manifest            # UAC 提权清单
 ├── requirements.txt        # Python 依赖
-├── CHANGELOG_V3.0.md       # 更新日志
+├── CHANGELOG_V3.0.md       # V3.0 更新日志
+├── 更新说明_V3.1.md         # V3.1 更新说明
+├── 软件介绍.md              # 软件介绍
 └── 使用说明.txt             # 用户手册
 ```
 
@@ -128,6 +130,13 @@ Phase 2 — Top-K 详细评分
 - 英文字母统一小写
 - 连续空白合并为单个空格
 
+## V3.1 更新内容
+
+- 修复 CMA 服务器 TLS 握手失败（服务器仅支持 TLS 1.2，Python OpenSSL 3.5 默认 TLS 1.3）
+- 新增 `utils.get_cma_session()` 统一兼容适配器，替换全部连接代码
+- 修复差异报告 PDF 导出 `KeyError: 'matched'` 崩溃
+- 详见 `更新说明_V3.1.md`
+
 ## 快速开始
 
 ```bash
@@ -154,9 +163,9 @@ python desktop_app.py
 
 ```bash
 python -m PyInstaller --clean build.spec
-# 输出: dist/CMA一单一库比对工具V3.0.exe
+# 输出: dist/CMA一单一库比对工具V3.1.exe
 ```
 
 ## 许可证
 
-Proprietary. All rights reserved.
+MIT License

@@ -91,17 +91,14 @@ def _stream_download(url, save_path, display_filename):
     """使用 requests 流式下载文件，实时更新 _sync_status 中的进度/速度/ETA"""
     global _sync_status
 
-    session = requests.Session()
+    from utils import get_cma_session
+    session = get_cma_session()
     session.headers.update({
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 '
-                       '(KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36',
         'Referer': 'https://cma.caqit.org.cn/cma-admin/',
-        'Accept': '*/*',
     })
 
     try:
-        resp = session.get(url, stream=True, timeout=(30, 600), allow_redirects=True,
-                           verify=False)
+        resp = session.get(url, stream=True, timeout=(30, 600), allow_redirects=True)
         resp.raise_for_status()
 
         total_size = int(resp.headers.get('content-length', 0))
