@@ -134,7 +134,9 @@ Phase 2 — Top-K 详细评分
 
 - 修复 CMA 服务器 TLS 握手失败（服务器仅支持 TLS 1.2，Python OpenSSL 3.5 默认 TLS 1.3）
 - 新增 `utils.get_cma_session()` 统一兼容适配器，替换全部连接代码
+- 修复 requests 2.34 `get_connection_with_tls_context()` 覆盖 TLS 上下文问题
 - 修复差异报告 PDF 导出 `KeyError: 'matched'` 崩溃
+- 修复打包 EXE `_ssl` DLL 加载失败（`strip=True` 破坏 OpenSSL DLL）
 - 详见 `更新说明_V3.1.md`
 
 ## 快速开始

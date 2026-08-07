@@ -47,25 +47,50 @@ def get_cma_session():
 
     CMA 服务器 cma.caqit.org.cn 仅支持 TLS 1.2 及较低安全级别的密码套件，
     Python 3.13 默认 OpenSSL 3.5 用 TLS 1.3 + SECLEVEL=2 握手会被服务器拒绝。
-    此函数返回一个挂载了兼容适配器的 Session，供所有下载/检查逻辑复用。
+
+    注意：requests >= 2.34 的 send() 调用 get_connection_with_tls_context()
+    按 verify/cert 参数重建 TLS 上下文，会覆盖 init_poolmanager 中设置的
+    ssl_context，因此必须重写该方法强制使用 TLS 1.2 连接池。
     """
     global _cma_adapter
     import ssl
     import requests
     from requests.adapters import HTTPAdapter
     from urllib3.util.ssl_ import create_urllib3_context
+    from urllib3.connectionpool import HTTPSConnectionPool
+    from urllib.parse import urlparse
 
     if _cma_adapter is None:
         class _CMACompatAdapter(HTTPAdapter):
-            def init_poolmanager(self, *args, **kwargs):
+            def __init__(self, *args, **kwargs):
+                # 必须先构建 SSL 上下文：super().__init__() 内部会调用
+                # init_poolmanager()，其需要引用 self._cma_ssl_ctx
                 ctx = create_urllib3_context()
                 ctx.check_hostname = False
                 ctx.verify_mode = ssl.CERT_NONE
                 ctx.minimum_version = ssl.TLSVersion.TLSv1_2
                 ctx.maximum_version = ssl.TLSVersion.TLSv1_2
                 ctx.set_ciphers('ALL:@SECLEVEL=1')
-                kwargs['ssl_context'] = ctx
+                self._cma_ssl_ctx = ctx
+                super().__init__(*args, **kwargs)
+
+            def init_poolmanager(self, *args, **kwargs):
+                # 老路径兼容：也把上下文传给 PoolManager
+                kwargs['ssl_context'] = self._cma_ssl_ctx
                 return super().init_poolmanager(*args, **kwargs)
+
+            def get_connection_with_tls_context(self, request, verify,
+                                                proxies=None, cert=None):
+                # requests>=2.34 新路径：绕过 verify/cert 重建逻辑，
+                # 直接返回使用 TLS 1.2 上下文的本机连接池
+                u = urlparse(request.url)
+                host, port = u.hostname, u.port or 443
+                return HTTPSConnectionPool(
+                    host, port,
+                    ssl_context=self._cma_ssl_ctx,
+                    cert_reqs='CERT_NONE',
+                    assert_hostname=False,
+                )
         _cma_adapter = _CMACompatAdapter()
 
     s = requests.Session()
