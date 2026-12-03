@@ -13,23 +13,25 @@ scrape_bp = Blueprint('scrape', __name__)
 
 
 def fetch_website_total():
-    """通过 API 获取网站上的总数据量（无需认证）"""
+    """通过新站 API 获取网站上的总数据量（无需认证）"""
     from utils import get_cma_session
     try:
         s = get_cma_session()
         s.headers.update({
             'Accept': 'application/json',
-            'Referer': 'https://cma.caqit.org.cn/',
+            'Content-Type': 'application/json',
+            'Referer': 'https://cma.caqit.org.cn/web/',
         })
-        s.get('https://cma.caqit.org.cn/', timeout=15)
-        resp = s.get(
-            'https://cma.caqit.org.cn/cma-admin/system/standardData/list',
-            params={'pageNum': 1, 'pageSize': 1},
+        # 新站列表接口为 POST；注意 limit 必须 >= 2（limit=1 会被服务端拒绝）
+        resp = s.post(
+            'https://cma.caqit.org.cn/h5/standardData/list',
+            json={'source': 1, 'is_export': 2, 'page': 1, 'limit': 2},
             timeout=20
         )
         if resp.status_code == 200:
-            data = resp.json()
-            return data.get('total', 0)
+            data = resp.json() or {}
+            inner = data.get('data') or {}
+            return inner.get('total', 0)
         return None
     except Exception as e:
         print(f"[FreshnessCheck] 获取网站数量失败: {e}")
@@ -197,59 +199,49 @@ def check_counts():
         return jsonify({'success': False, 'error': str(e)}), 500
 
 
+def _local_current_batch():
+    """返回当前批次的 (batch_date, 行数)"""
+    conn = get_db()
+    c = conn.cursor()
+    c.execute('''SELECT b.batch_date,
+                 (SELECT COUNT(*) FROM data_snapshots WHERE batch_id = b.id) AS cnt
+                 FROM upload_batches b WHERE b.is_current = 1 ORDER BY b.id DESC LIMIT 1''')
+    row = c.fetchone()
+    conn.close()
+    if not row:
+        return '', 0
+    return (row['batch_date'] or '')[:10], (row['cnt'] or 0)
+
+
 @scrape_bp.route('/api/check-db-freshness', methods=['POST'])
 def check_db_freshness():
-    """检查数据库是否与网站同步（基于日期比对）
-    
+    """检查数据库是否与网站同步（基于网站总数与本地数量比对）
+
+    新站已不再提供按日期命名的 Excel，改为比对网站标准库总数。
     每次打开软件都连接网站查询，不使用当日缓存。
     """
     try:
-        from utils import get_cma_session
-        import urllib.parse
-
-        REQUEST_HEADERS = {
-            'Referer': 'https://cma.caqit.org.cn/cma-admin/',
-        }
-
-        # 扫描最近7天找网站上最新文件日期
-        SCAN_DAYS = 7
-        latest_website_date = None
-        for offset in range(SCAN_DAYS):
-            check_date = (datetime.date.today() - datetime.timedelta(days=offset)).strftime('%Y-%m-%d')
-            filename = f"能力项目库 {check_date}.xlsx"
-            url = "https://cma.caqit.org.cn/cma-admin/profile/" + urllib.parse.quote(filename)
-            try:
-                resp = get_cma_session().get(url, timeout=15, allow_redirects=True,
-                                             headers=REQUEST_HEADERS, stream=True)
-                resp.close()
-                if resp.status_code in (200, 206):
-                    latest_website_date = check_date
-                    break
-            except Exception:
-                continue
-
-        # 获取本地数据库日期
-        conn = get_db()
-        c = conn.cursor()
-        c.execute("SELECT batch_date FROM upload_batches WHERE is_current = 1 ORDER BY id DESC LIMIT 1")
-        row = c.fetchone()
-        conn.close()
-        current_db_date = row[0][:10] if row and row[0] else ''
+        website_total = fetch_website_total()
+        current_db_date, current_count = _local_current_batch()
 
         now = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
         set_setting('last_freshness_check', now)
 
-        if latest_website_date is None:
+        if website_total is None:
             return jsonify({
                 'success': True,
-                'is_fresh': True,  # 无网上新数据证据 → 视为最新
+                'is_fresh': True,  # 无法连接网站 → 视为最新，避免误报
                 'last_checked': now,
                 'offline': True,
+                'current_db_date': current_db_date,
+                'current_count': current_count,
+                'website_total': None,
                 'message': '无法连接网站，数据库状态未知'
             })
 
-        is_fresh = (current_db_date == latest_website_date)
+        is_fresh = bool(current_db_date) and (website_total == current_count)
         set_setting('db_is_fresh', '1' if is_fresh else '0')
+        set_setting('website_total_count', str(website_total))
 
         return jsonify({
             'success': True,
@@ -257,8 +249,11 @@ def check_db_freshness():
             'last_checked': now,
             'offline': False,
             'current_db_date': current_db_date,
-            'latest_website_date': latest_website_date,
-            'message': '数据库已是最新' if is_fresh else f'数据库已过期（本地{current_db_date}，网站{latest_website_date}）'
+            'current_count': current_count,
+            'website_total': website_total,
+            'latest_website_date': current_db_date if is_fresh else now[:10],
+            'message': '数据库已是最新' if is_fresh
+                       else f'数据库已过期（本地 {current_count} 条，网站 {website_total} 条）'
         })
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500
@@ -267,79 +262,45 @@ def check_db_freshness():
 @scrape_bp.route('/api/check-today-update', methods=['POST'])
 def check_today_update():
     """
-    启动时检查：扫描最近 N 天，找到网站上最新的可用 Excel
-    返回 { available, update_needed, latest_available_date, today, current_db_date, ... }
-    
+    启动时检查：网站标准库总数 vs 本地当前数量，决定是否需要更新
+    返回 { available, update_needed, latest_available_date, today, current_db_date, current_count, website_total }
+
     每次打开软件都联网查询，不使用当日缓存。
     """
-    from utils import get_cma_session
     try:
         today = datetime.date.today().strftime('%Y-%m-%d')
-        import urllib.parse
+        website_total = fetch_website_total()
+        current_db_date, current_count = _local_current_batch()
 
-        REQUEST_HEADERS = {
-            'Referer': 'https://cma.caqit.org.cn/cma-admin/',
-        }
+        if website_total is None:
+            # 无法连接网站 → 不触发更新
+            return jsonify({
+                'success': True, 'available': False,
+                'latest_available_date': current_db_date,
+                'update_needed': False, 'today': today,
+                'current_db_date': current_db_date,
+                'current_count': current_count,
+                'website_total': None, 'offline': True,
+            })
 
-        # 扫描最近 7 天，找到网站上最新的可用文件
-        SCAN_DAYS = 7
-        latest_available_date = None
-        website_has_today = False
+        update_needed = (website_total != current_count)
+        latest_available_date = today if update_needed else current_db_date
 
-        for offset in range(SCAN_DAYS):
-            check_date = (datetime.date.today() - datetime.timedelta(days=offset)).strftime('%Y-%m-%d')
-            filename = f"能力项目库 {check_date}.xlsx"
-            url = "https://cma.caqit.org.cn/cma-admin/profile/" + urllib.parse.quote(filename)
-
-            try:
-                resp = get_cma_session().get(url, timeout=15, allow_redirects=True,
-                                             headers=REQUEST_HEADERS, stream=True)
-                resp.close()
-                code = resp.status_code
-                print(f"[Check] {check_date} http_code: {code}")
-                if code in (200, 206):
-                    latest_available_date = check_date
-                    if offset == 0:
-                        website_has_today = True
-                    break  # 找到最新日期即停止
-            except Exception as e:
-                print(f"[Check] {check_date} Exception: {type(e).__name__}: {e}")
-                continue
-
-        # 获取当前数据库日期
-        conn = get_db()
-        c = conn.cursor()
-        c.execute('''SELECT b.batch_name, b.batch_date, b.filename,
-                    (SELECT COUNT(*) FROM data_snapshots WHERE batch_id = b.id) as cnt
-                    FROM upload_batches b WHERE b.is_current = 1 ORDER BY b.id DESC LIMIT 1''')
-        row = c.fetchone()
-        conn.close()
-
-        current_db_date = ''
-        current_count = 0
-        if row:
-            current_db_date = row['batch_date'][:10] if row['batch_date'] else ''
-            current_count = row['cnt'] or 0
-
-        # 判断是否需要更新：纯日期比对，网站最新日期 != 本地日期 → 才更新
-        update_needed = (latest_available_date is not None and current_db_date != latest_available_date)
-
-        # 将日期比对结果持久化到 system_settings
         now_dt = datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')
-        if update_needed:
-            set_setting('db_is_fresh', '0')
-        elif latest_available_date and current_db_date == latest_available_date:
-            set_setting('db_is_fresh', '1')
+        set_setting('db_is_fresh', '0' if update_needed else '1')
         set_setting('last_freshness_check', now_dt)
+        set_setting('website_total_count', str(website_total))
 
         return jsonify({
             'success': True,
-            'available': website_has_today,
-            'latest_available_date': latest_available_date or '',
+            'available': True,
+            'latest_available_date': latest_available_date,
             'update_needed': update_needed,
             'today': today,
             'current_db_date': current_db_date,
             'current_count': current_count,
+            'website_total': website_total,
+            'offline': False,
         })
     except Exception as e:
         return jsonify({'success': False, 'error': str(e)}), 500

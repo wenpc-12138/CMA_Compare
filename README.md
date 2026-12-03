@@ -1,4 +1,4 @@
-# CMA 一单一库比对工具 V3.1
+# CMA 一单一库比对工具 V3.2
 
 CMA (China Metrology Accreditation) 检验检测机构能力项目库管理与比对工具。
 
@@ -10,16 +10,36 @@ CMA (China Metrology Accreditation) 检验检测机构能力项目库管理与�
 | 上传比对 | 上传 Excel，逐条模糊比对是否在库 |
 | 批次比对 | 两次导入之间自动增量比对（新增/删除/修改） |
 | 更新历史 | 查看每次导入的差异报告，导出 PDF |
-| 自动同步 | 定时抓取官方数据并自动比对 |
+| 自动同步 | 启动时调用官方接口导出全量标准库并自动比对 |
 | 反暴力破解 | 登录失败次数限制 + 延时锁定 |
+
+## 官方数据源与接口
+
+数据来自「检验检测机构资质认定能力项目库管理平台」新站（2026 年改版后）。
+
+- **站点**：`https://cma.caqit.org.cn/web/#/standard`
+- **全量导出（主用）**：`POST https://cma.caqit.org.cn/h5/standardData/exportLibrary`
+  - 请求体 `{}`，返回 xlsx（约 2.4 MB，约 6.4 万条）
+- **分页查询 / 总数**：`POST https://cma.caqit.org.cn/h5/standardData/list`
+  - 请求体 `{"source":1,"is_export":2,"page":1,"limit":20}` → `data.total`、`data.data`
+- **领域分类树**：`POST https://cma.caqit.org.cn/h5/field/tree` → 11 个一级领域
+
+说明：
+
+- 三个接口均为公开接口，无需登录 / token。
+- `list` 的 `limit` 必须 **≥ 2**（`limit=1` 会被服务端拒绝："页码必须大于 1"）。
+- 导出 Excel 列：`领域` / `标准（方法）名称` / `标准编号(含年号)/文件号` / `备注`，与旧版一致，导入逻辑无需改动。
+- 旧接口 `/cma-admin/profile/能力项目库 YYYY-MM-DD.xlsx` 已随官网改版失效。
+- 数据库新鲜度改为「网站总数 vs 本地条数」比对，不再依赖日期命名的文件。
+- 服务器支持 TLS 1.2；`utils.get_cma_session()` 强制 TLS 1.2 以兼容部分 OpenSSL 环境。
 
 ## 技术栈
 
-- **后端**: Python 3 + Flask + SQLAlchemy + SQLite
+- **后端**: Python 3 + Flask + sqlite3 (标准库) + SQLite
 - **前端**: Vanilla HTML/CSS/JS + Jinja2 模板
 - **桌面**: pywebview + WebView2 (Windows)
 - **比对**: rapidfuzz 模糊匹配 + 自定义 3 阶段检测引擎
-- **导出**: reportlab PDF + openpyxl Excel
+- **导出**: fpdf2 PDF + openpyxl Excel
 
 ## 项目结构
 
@@ -38,10 +58,10 @@ CMA (China Metrology Accreditation) 检验检测机构能力项目库管理与�
 ├── routes_history.py       # 比对历史路由
 ├── routes_import.py        # 导入路由
 ├── routes_upload.py        # 上传比对路由
-├── routes_scraper.py       # 数据抓取路由
+├── routes_scraper.py       # 数据抓取 + 数据库新鲜度检查路由
 │
-├── scraper.py              # 网站数据抓取
-├── auto_sync.py            # 自动同步模块
+├── scraper.py              # 网站数据抓取（直接调用官方接口导出/统计）
+├── auto_sync.py            # 自动同步模块（导出全量库 + 入库 + 比对）
 ├── pdf_export.py           # PDF 导出
 ├── guard.py                # 反暴力破解保护
 ├── import_local.py         # 本地 Excel 导入脚本
@@ -57,6 +77,7 @@ CMA (China Metrology Accreditation) 检验检测机构能力项目库管理与�
 ├── app.manifest            # UAC 提权清单
 ├── requirements.txt        # Python 依赖
 ├── CHANGELOG_V3.0.md       # V3.0 更新日志
+├── 更新说明_V3.2.md         # V3.2 更新说明
 ├── 更新说明_V3.1.md         # V3.1 更新说明
 ├── 软件介绍.md              # 软件介绍
 └── 使用说明.txt             # 用户手册
@@ -130,6 +151,16 @@ Phase 2 — Top-K 详细评分
 - 英文字母统一小写
 - 连续空白合并为单个空格
 
+## V3.2 更新内容（官方接口迁移）
+
+官网改版为新站 `https://cma.caqit.org.cn/web/#/standard`，原按日期命名的 Excel 下载链接失效，全面迁移到公开接口：
+
+- `auto_sync.py`：下载改为 `POST /h5/standardData/exportLibrary`，保留流式进度 / 速度 / ETA 显示；对非 Excel 的 JSON 错误响应提前拦截
+- `routes_scraper.py`：网站总数改用 `/h5/standardData/list`；新鲜度检查由「扫描日期文件」改为「网站总数 vs 本地条数」比对
+- `routes_import.py`：导入后的网站总数核对同步改用新接口
+- `scraper.py`：移除失效的 Playwright 页面抓取，改为直接调用导出接口下载并解析；各领域统计改用 `/h5/field/tree` + 分领域计数；修正空单元格被解析为字符串 `nan`
+- 详见「官方数据源与接口」一节及 `更新说明_V3.2.md`
+
 ## V3.1 更新内容
 
 - 修复 CMA 服务器 TLS 握手失败（服务器仅支持 TLS 1.2，Python OpenSSL 3.5 默认 TLS 1.3）
@@ -165,7 +196,7 @@ python desktop_app.py
 
 ```bash
 python -m PyInstaller --clean build.spec
-# 输出: dist/CMA一单一库比对工具V3.1.exe
+# 输出: dist/CMA一单一库比对工具V3.2.exe
 ```
 
 ## 许可证

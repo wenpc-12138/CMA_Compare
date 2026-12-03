@@ -2,7 +2,7 @@
 # 防伪标记: W W J
 """
 PyInstaller 打包配置
-CMA 一单一库比对工具V3.1
+CMA 一单一库比对工具V3.2
 Cython 核心模块编译 + 反调试运行时保护
 """
 
@@ -68,7 +68,7 @@ exe = EXE(
     a.zipfiles,
     a.datas,
     [],
-    name='CMA一单一库比对工具V3.1',
+    name='CMA一单一库比对工具V3.2',
     debug=False,
     bootloader_ignore_signals=False,
     strip=False,

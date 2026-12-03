@@ -2,8 +2,8 @@
 # 防伪标记: W W J
 """
 CMA 自动同步模块
-启动时自动从 https://cma.caqit.org.cn/cma-admin/profile/ 下载最新能力项目库 Excel，
-导入数据库并与上一批次比对，输出增删结果。
+启动时调用新站接口 https://cma.caqit.org.cn/h5/standardData/exportLibrary
+导出最新全量标准库 Excel，导入数据库并与上一批次比对，输出增删结果。
 """
 import os, sys, re, time, io, json, datetime, threading
 os.environ.setdefault('PYTHONUTF8', '1')
@@ -20,8 +20,10 @@ if __name__ == '__main__':
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
 # ── 常量 ──
-CMA_DATA_URL = "https://cma.caqit.org.cn/cma-admin/profile/{filename}"
-FILENAME_TEMPLATE = "能力项目库 {date_str}.xlsx"
+# 新站（V2）：全量标准库导出接口（POST，返回 xlsx 流）
+CMA_LIBRARY_EXPORT_URL = "https://cma.caqit.org.cn/h5/standardData/exportLibrary"
+CMA_REFERER = "https://cma.caqit.org.cn/web/"
+FILENAME_TEMPLATE = "标准库全量 {date_str}.xlsx"
 
 # ── 全局同步状态（供 Flask 路由查询） ──
 _sync_status = {
@@ -94,11 +96,14 @@ def _stream_download(url, save_path, display_filename):
     from utils import get_cma_session
     session = get_cma_session()
     session.headers.update({
-        'Referer': 'https://cma.caqit.org.cn/cma-admin/',
+        'Referer': CMA_REFERER,
+        'Accept': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,application/octet-stream,*/*',
+        'Content-Type': 'application/json',
     })
 
     try:
-        resp = session.get(url, stream=True, timeout=(30, 600), allow_redirects=True)
+        # 新站导出接口为 POST，空 JSON 体即导出当前全量标准库
+        resp = session.post(url, json={}, stream=True, timeout=(30, 600), allow_redirects=True)
         resp.raise_for_status()
 
         total_size = int(resp.headers.get('content-length', 0))
@@ -159,6 +164,11 @@ def _stream_download(url, save_path, display_filename):
         content = b''.join(content_chunks)
         print(f"[AutoSync] 流式下载完成: {len(content):,} bytes")
 
+        # 接口异常时可能返回 JSON 错误体而非 xlsx，提前拦截
+        if not content or content[:1] == b'{':
+            snippet = content[:300].decode('utf-8', 'ignore')
+            raise RuntimeError(f'导出接口返回异常（非 Excel）：{snippet}')
+
         with open(save_path, 'wb') as f:
             f.write(content)
 
@@ -181,7 +191,7 @@ def _stream_download(url, save_path, display_filename):
 def run_auto_sync(target_date=None):
     """
     自动同步主入口：
-    1. 下载指定日期（默认今天）能力项目库 Excel
+    1. 调用导出接口下载最新全量标准库 Excel
     2. 解析并导入数据库
     3. 与上一批次比对
     4. 更新系统设置
@@ -197,11 +207,10 @@ def run_auto_sync(target_date=None):
 
     try:
         # ── 阶段 1：下载 Excel（流式下载 + 实时进度） ──
-        import urllib.parse
         if target_date is None:
             target_date = datetime.date.today().strftime('%Y-%m-%d')
         filename = FILENAME_TEMPLATE.format(date_str=target_date)
-        url = "https://cma.caqit.org.cn/cma-admin/profile/" + urllib.parse.quote(filename)
+        url = CMA_LIBRARY_EXPORT_URL
 
         print(f"[AutoSync] 下载: {url} (target_date={target_date})")
 
@@ -290,7 +299,7 @@ def run_auto_sync(target_date=None):
         c = conn.cursor()
 
         now = datetime.datetime.now()
-        batch_date = target_date  # 使用实际数据日期（Excel文件名中的日期），而非当前时间
+        batch_date = target_date  # 导出/同步日期（新接口不再提供文件内数据日期）
         batch_name = target_date  # 目标日期，如 "2026-06-10"
         original_filename = filename
 

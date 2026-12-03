@@ -15,23 +15,24 @@ import_bp = Blueprint('import_data', __name__)
 
 
 def _fetch_website_total():
-    """通过 API 获取网站上的总数据量"""
+    """通过新站 API 获取网站上的总数据量"""
     from utils import get_cma_session
     try:
         s = get_cma_session()
         s.headers.update({
             'Accept': 'application/json',
-            'Referer': 'https://cma.caqit.org.cn/',
+            'Content-Type': 'application/json',
+            'Referer': 'https://cma.caqit.org.cn/web/',
         })
-        s.get('https://cma.caqit.org.cn/', timeout=15)
-        resp = s.get(
-            'https://cma.caqit.org.cn/cma-admin/system/standardData/list',
-            params={'pageNum': 1, 'pageSize': 1},
+        # 新站列表接口为 POST；limit 必须 >= 2
+        resp = s.post(
+            'https://cma.caqit.org.cn/h5/standardData/list',
+            json={'source': 1, 'is_export': 2, 'page': 1, 'limit': 2},
             timeout=20
         )
         if resp.status_code == 200:
-            data = resp.json()
-            return data.get('total', 0)
+            data = resp.json() or {}
+            return (data.get('data') or {}).get('total', 0)
         return None
     except Exception as e:
         print(f"[FreshnessCheck] \u83b7\u53d6\u7f51\u7ad9\u6570\u91cf\u5931\u8d25: {e}")
